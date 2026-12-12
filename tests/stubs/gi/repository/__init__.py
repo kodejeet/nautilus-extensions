@@ -1,6 +1,7 @@
 """Small fake ``gi.repository`` used by the test suite."""
 
 import os
+from types import SimpleNamespace
 from typing import ClassVar
 
 
@@ -150,17 +151,18 @@ class GLib:
             return runtime
         return "/run/user/%d" % os.getuid()
 
+    FormatSizeFlags = SimpleNamespace(IEC_UNITS=1)
+
     @staticmethod
-    def format_size(size):
-        size = int(size)
-        if size < 1000:
+    def format_size_full(size, _flags):
+        if size < 1024:
             return "1 byte" if size == 1 else "%d bytes" % size
         value = float(size)
-        units = ("kB", "MB", "GB", "TB", "PB", "EB")
+        units = ("KiB", "MiB", "GiB", "TiB", "PiB", "EiB")
         unit = 0
-        value /= 1000.0
-        while value >= 1000.0 and unit < len(units) - 1:
-            value /= 1000.0
+        value /= 1024.0
+        while value >= 1024.0 and unit < len(units) - 1:
+            value /= 1024.0
             unit += 1
         return "%.1f %s" % (value, units[unit])
 

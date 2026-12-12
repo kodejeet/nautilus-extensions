@@ -6,6 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Measure allocated disk space in both views using a single `du` scan per
+  selection. Incomplete scans leave the size blank.
+- Remove the persistent size cache and prioritize selection scans over queued
+  column scans. Results from earlier selections are discarded.
+
+## [0.2.1] - 2026-11-26
+
+### Fixed
+
+- The floating-bar size no longer applies an expired cache value before the
+  fresh scan finishes. A folder now goes straight from Nautilus's item count
+  to the correct final size instead of briefly showing an older size.
+- The Folder Size column only displays a cached size while it is fresh. Stale
+  values are left blank until the background calculation delivers the new
+  size, so the column no longer flashes an outdated number.
+- The final floating-bar size is logged at INFO level, so
+  `journalctl --user -t nautilus-foldersize -f` shows exactly what the pill
+  displays.
+
 ## [0.2.0] - 2026-11-25
 
 ### Changed
@@ -59,6 +80,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   redesign may disable the pill while keeping the column functional.
 - Very large selections are capped at 2000 items for safety.
 
-[Unreleased]: https://github.com/kodejeet/nautilus-extensions/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/kodejeet/nautilus-extensions/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/kodejeet/nautilus-extensions/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/kodejeet/nautilus-extensions/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/kodejeet/nautilus-extensions/releases/tag/v0.1.0

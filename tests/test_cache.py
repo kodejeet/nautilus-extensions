@@ -1,74 +1,67 @@
-import time
+"""Scan scheduling tests use real queues with workers driven by the test."""
 
 
-def make_entry(fs, size, mtime_ns=None, age=0.0, error=None):
-    return fs.CacheEntry(
-        size,
-        mtime_ns if mtime_ns is not None else time.time_ns(),
-        time.time() - age,
-        error,
-    )
+def service_without_workers(fs, monkeypatch):
+    monkeypatch.setattr(fs.threading.Thread, "start", lambda _thread: None)
+    monkeypatch.setattr(fs, "MAX_WORKERS", 1)
+    fs.GLib.run_idle()
+    return fs.SizeService()
 
 
-def test_cache_put_get_and_delete(tmp_path, fs):
-    cache = fs.Cache(str(tmp_path / "cache" / "sizes.sqlite3"))
-    path = "/tmp/folder"
-    assert cache.get(path) is None
-
-    cache.put(path, make_entry(fs, 1234))
-    entry = cache.get(path)
-    assert entry is not None
-    assert entry.size == 1234
-    assert cache.get_persistent(path) is entry
-
-    cache.delete_persistent(path)
-    cache.drop_memory(path)
-    assert cache.get_persistent(path) is None
+def finish_scan(fs, service, size):
+    paths, clients = service._queue.get_nowait()
+    service._finished(paths, clients, size)
+    return paths
 
 
-def test_cache_persists_across_instances(tmp_path, fs):
-    db = str(tmp_path / "sizes.sqlite3")
-    first = fs.Cache(db)
-    first.put("/tmp/a", make_entry(fs, 10))
-    first.put("/tmp/b", make_entry(fs, None, error="permission"))
+def test_share_only_inflight_requests(fs, monkeypatch):
+    service = service_without_workers(fs, monkeypatch)
+    first, second = [], []
+    service.request(("/a",), first.append)
+    service.request(("/a",), second.append)
+    fs.GLib.run_idle()
+    assert service._queue.qsize() == 1
+    assert finish_scan(fs, service, 64) == ("/a",)
+    assert first == second == [64]
 
-    second = fs.Cache(db)
-    assert second.get("/tmp/a") is None
-    second.load_all()
-    assert second.get("/tmp/a").size == 10
-    error_entry = second.get("/tmp/b")
-    assert error_entry.size is None
-    assert error_entry.error == "permission"
-
-
-def test_cache_reader_sees_committed_rows_without_load_all(tmp_path, fs):
-    db = str(tmp_path / "sizes.sqlite3")
-    first = fs.Cache(db)
-    first.put("/tmp/a", make_entry(fs, 42))
-
-    second = fs.Cache(db)
-    entry = second.get_persistent("/tmp/a")
-    assert entry is not None
-    assert entry.size == 42
-    # get_persistent warms the in-memory layer.
-    assert second.get("/tmp/a") is entry
+    service.request(("/a",), first.append)
+    fs.GLib.run_idle()
+    assert finish_scan(fs, service, 128) == ("/a",)
+    assert first == [64, 128]
 
 
-def test_cache_put_replaces_existing_row(tmp_path, fs):
-    cache = fs.Cache(str(tmp_path / "sizes.sqlite3"))
-    path = "/tmp/folder"
-    cache.put(path, make_entry(fs, 1))
-    cache.put(path, make_entry(fs, 2))
-    assert cache.get(path).size == 2
-    cache.drop_memory(path)
-    assert cache.get_persistent(path).size == 2
+def test_interactive_scan_precedes_queued_column_scan(fs, monkeypatch):
+    service = service_without_workers(fs, monkeypatch)
+    service.request(("/first-column",), lambda _: None)
+    fs.GLib.run_idle()
+    service.request(("/second-column",), lambda _: None)
+    service.request(("/selection",), lambda _: None, interactive=True)
+    assert finish_scan(fs, service, 1) == ("/first-column",)
+    fs.GLib.run_idle()
+    assert finish_scan(fs, service, 2) == ("/selection",)
+    fs.GLib.run_idle()
+    assert finish_scan(fs, service, 3) == ("/second-column",)
 
 
-def test_cache_handles_unusable_database_path(tmp_path, fs):
-    # The parent exists as a regular file, so sqlite cannot create the DB.
-    blocker = tmp_path / "blocker"
-    blocker.write_text("not a directory", encoding="utf-8")
-    cache = fs.Cache(str(blocker / "sizes.sqlite3"))
-    cache.put("/tmp/a", make_entry(fs, 1))
-    assert cache.get("/tmp/a").size == 1  # memory cache still works
-    assert cache.get_persistent("/tmp/other") is None
+def test_cancelled_scan_cannot_deliver_to_replacement(fs, monkeypatch):
+    service = service_without_workers(fs, monkeypatch)
+    previous, current = [], []
+    request = service.request(("/a",), previous.append)
+    fs.GLib.run_idle()
+    service.cancel(request)
+    service.request(("/a",), current.append)
+    finish_scan(fs, service, 1)
+    assert previous == current == []
+    fs.GLib.run_idle()
+    finish_scan(fs, service, 2)
+    assert previous == []
+    assert current == [2]
+
+
+def test_obsolete_columns_are_skipped_before_launch(fs, monkeypatch):
+    service = service_without_workers(fs, monkeypatch)
+    result = []
+    service.request(("/a",), result.append, wanted=lambda: False)
+    fs.GLib.run_idle()
+    assert service._queue.empty()
+    assert result == [None]

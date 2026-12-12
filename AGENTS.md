@@ -74,7 +74,7 @@ floating-bar code.
   GTK, Nautilus, or network access.
 - Use `tmp_path` for all filesystem work. Never touch a contributor's home.
 - When testing size accounting, compare against
-  `du -sb --apparent-size -x` when available.
+  `du -sx -B1` when available.
 - Live behavior in Nautilus' private widget tree is not covered by unit tests.
   Call that out explicitly if a change needs manual verification.
 - Do not add sleep-based synchronization to tests.
@@ -109,14 +109,12 @@ floating-bar code.
 
 ## Common pitfalls
 
-- `GLib.format_size()` uses decimal units and locale spaces. Suffix parsing
-  must accept narrow/no-break spaces.
-- The closing `)` in the floating bar belongs to the whole label; stripping a
-  size must restore it.
+- Keep the exact label and text written by the extension so updates preserve
+  any size text Nautilus adds itself.
 - Nautilus may rewrite labels after selection changes. Debounce and re-apply.
 - Same-item-count selections can produce identical label text; listen to the
   selection model, not only label text.
-- `du --apparent-size` excludes directory inode sizes and counts symlinks by
-  their own length. The Python walker must match this.
+- Use one allocated-space `du` scan for multi-folder totals so hard links
+  are accounted for together. Treat partial results as unavailable.
 - The `Folder Size` column is computed only while visible; do not remove that
   guard without measuring the cost on large directories.

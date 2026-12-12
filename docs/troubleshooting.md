@@ -61,12 +61,11 @@ extension handles that fallback automatically.
 - Select a directory, not a file. Mixed file/folder selections are ignored by
   design.
 - Wait for the scan. The first scan of a very large folder can take up to the
-  `NAUTILUS_FOLDERSIZE_DU_TIMEOUT` (60 seconds by default).
+  `NAUTILUS_FOLDERSIZE_DU_TIMEOUT` (120 seconds by default).
 - Look for `floating bar not found` in the journal. If present, Nautilus has
   changed its bar; the Folder Size column should still work. Please open an
   issue with your Nautilus version.
-- Look for `remote` or `permission` messages. Remote mounts and unreadable
-  folders are skipped intentionally.
+- Remote mounts and unreadable folders leave the size blank.
 - Confirm the pill feature is not disabled by a kill switch:
 
   ```sh
@@ -84,37 +83,20 @@ extension handles that fallback automatically.
 
 ## Sizes look different from `du -sh`
 
-The extension reports **apparent size** in decimal units, matching:
+To compare the exact allocated bytes, use:
 
 ```sh
-du -sb --apparent-size -x -- /path/to/folder
+du -sx -B1 -- "/path/to/folder"
 ```
 
-`du -sh` reports **disk allocation** in binary units. Sparse files, filesystem
-block sizes, compression, and hard links all make the two numbers differ.
-
-To verify a value:
-
-```sh
-du -sb --apparent-size -x -- "/path/to/folder"
-```
+The extension stays on a single filesystem and formats the result in binary
+units. Its rounding can differ from `du -h`.
 
 ## The size is stale
 
-The cache TTL is five minutes. A selected folder is also monitored for direct
-changes, but changes in deeply nested folders may not be noticed immediately.
-Workarounds:
-
-```sh
-rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/nautilus-foldersize"
-nautilus -q
-```
-
-Or lower the TTL:
-
-```sh
-NAUTILUS_FOLDERSIZE_TTL=30 nautilus
-```
+Each selection is measured anew. Select the folder again after edits deep in
+the tree. Reload a list view with **Ctrl+R** to refresh the column. There is
+no size cache to clear.
 
 ## Scans are too slow
 

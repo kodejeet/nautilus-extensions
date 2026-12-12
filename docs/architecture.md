@@ -20,9 +20,8 @@ Nautilus process
 │           ├── label watcher (notify::label)
 │           └── selection watcher (selection-changed)
 └── SizeService
-    ├── daemon worker threads
-    ├── in-memory cache
-    └── SQLite cache
+    ├── prioritized in-flight requests
+    └── daemon worker threads
 ```
 
 The GTK main loop is never allowed to block. All scanning runs on daemon
@@ -60,16 +59,15 @@ label     Folder Size
 `FolderSizeInfoProvider.update_file_info()` fills that attribute:
 
 1. Reject non-directories and non-`file://` URIs.
-2. Serve a fresh cache value immediately.
-3. If work is needed, check that a `Gtk.ColumnView` in a mapped files view
-   currently shows the `Folder Size` column. This avoids scanning every folder
-   in every directory when the column is hidden.
-4. Queue one request per path, keep the `Nautilus.FileInfo` as a waiter, and
-   call `invalidate_extension_info()` when the value is ready.
+2. Require a mapped list view showing the Folder Size column for the folder.
+3. Clear the previous attribute while the worker scans. Attach any additional
+   file objects for the same path to the existing request.
+4. Publish the completed value on the main loop after checking that the row
+   still refers to the same path and the column is still visible.
 
-Visibility detection is intentionally forgiving: if a future Nautilus makes
-the widget introspection fail, `column_is_visible()` returns `True` rather
-than showing a permanently blank column.
+The provider returns promptly so Nautilus can continue processing file info
+for other rows and extensions. When the column is enabled in an open list,
+existing rows are queued in short GTK idle batches.
 
 ## Selection paths
 
@@ -83,34 +81,19 @@ NautilusFilesView
             └── NautilusViewItem.file  (NautilusVFSFile / Nautilus.FileInfo)
 ```
 
-`read_selection()` returns a dictionary with `ok`, `count`, `all_dirs`,
-`all_local`, `paths`, `names`, and `too_many`. The pill is updated only when:
-
-- the selection model was readable;
-- at least one item is selected;
-- every item is a directory;
-- every item has a local absolute path;
-- the selection is under the safety limit (2000 items).
-
-Otherwise the previous suffix is removed and the label is left as Nautilus
-wrote it.
-
-If the model cannot be read, the code falls back to parsing the quoted name
-from the primary label and joining it to the view's `location`. That fallback
-is trusted only when the details text contains `containing` (folder details),
-and it never runs for names containing `/`.
+`read_selection()` reads the current model and returns unique paths for an
+all-directory selection of local folders, up to 2,000 items. The floating
+bar keeps Nautilus's text when the selection cannot be read or measured.
 
 ## Floating-bar detection
 
 Nautilus' floating bar is a `NautilusFloatingBar` with the GTK CSS class
 `floating-bar`. The extension:
 
-1. iterates `Gtk.Window.get_toplevels()` and all descendant widgets;
-2. matches the CSS class `floating-bar` (or a `FloatingBar` GType as a
-   fallback);
-3. finds the ancestor `NautilusFilesView`;
-4. collects descendant `Gtk.Label`s and selects the parenthesis-shaped details
-   label.
+1. finds the files views in `Gtk.Window.get_toplevels()`;
+2. locates each view's floating bar by CSS class or GType;
+3. attaches to its selection model and uses the parenthesis-shaped details
+   label for completed sizes.
 
 Label order is only a tie-breaker. The code does not depend on a fixed
 container hierarchy, which makes it resilient to GTK layout changes.
@@ -121,55 +104,27 @@ The official column is unaffected. A Nautilus process restart re-arms it.
 
 ## Feedback-loop avoidance
 
-Writing the details label triggers `notify::label`, which could schedule another
-pass forever. Three mechanisms prevent that:
+Writing a details label emits `notify::label`. The signal handler skips
+notifications from the extension's own writes. The extension remembers the
+label and text it wrote so it can restore the original text without removing
+sizes added by Nautilus itself. A selection change invalidates the previous
+request before the next GTK idle update.
 
-- `_set_detail()` sets `self.applying = True` around `set_text()`; the notify
-  handler returns early while that flag is set.
-- `last_base` / `last_applied` remember exactly what was written.
-- `_strip_size_suffix()` recognizes our own `", <size>)"` suffix after a
-  restart or if the in-memory state was lost.
+## Background service
 
-`_OWN_SUFFIX_RE` accepts locale spaces (narrow no-break space, no-break space,
-thin space) because `GLib.format_size()` is locale-aware.
+`SizeService` uses a small worker pool. Selecting a folder moves its pending
+scan ahead of column work. Requests for the same paths can share a running
+scan. Superseded selections and columns that are no longer visible can drop
+pending work. The service does not persist any sizes between requests.
 
-## Background service and cache
+Workers read mount metadata before scanning paths. They make one `du` call
+per request with allocated-byte accounting, a timeout and a one-filesystem
+boundary. Nonzero exits, timeouts and roots that change during the scan
+produce no value. The GTK loop receives only completed results.
 
-`SizeService` owns a bounded `queue.Queue` and 1–4 daemon threads. Requests with
-the same ordered path tuple are coalesced. A token per `BarState` discards stale
-results when the selection changes quickly.
-
-`_compute_one()` validates the path with `lstat`:
-
-- symlink → rejected;
-- not a directory → rejected;
-- unreadable → rejected;
-- remote / pseudo filesystem → rejected.
-
-It then checks the SQLite-backed cache. Entries are keyed by absolute path and
-store the folder `mtime_ns`, the computed size, the computation time, and an
-error string. Fresh values are served for `TTL` seconds (300 by default).
-Expired values are revalidated in the background, so the UI keeps showing the
-old size while a new scan runs.
-
-`du -sb --apparent-size -x -- <path>` is the primary scanner. If `du` is
-missing, fails, or exits with a partial result, the built-in walker is used.
-The walker intentionally matches `du --apparent-size` semantics:
-
-- directory inode sizes are not added;
-- symlink lengths are added, but symlink targets are never followed;
-- hard-linked regular files are counted once;
-- unreadable directories are skipped;
-- the deadline is enforced between entries.
-
-The cache lives under `${XDG_CACHE_HOME:-~/.cache}/nautilus-foldersize/`. Its
-SQLite connection uses WAL mode and a 5-second busy timeout. Database failures
-degrade to the in-memory cache; they never break the extension.
-
-`Gio.FileMonitor` watches selected folders. Directory events are debounced
-(1.5–3.5 seconds, with a short post-creation grace period) and then invalidate
-the cache entry and reschedule the pill. Only the 16 most recently used
-monitors are kept.
+A small set of directory monitors refreshes selected folders after direct
+changes. The monitors are shallow, so changes deep inside a selected tree
+may require selecting it again or reloading the list view.
 
 ## Failure isolation
 
@@ -194,8 +149,7 @@ The extension:
 - does not open or upload file contents;
 - makes no network requests;
 - has no telemetry;
-- stores only absolute paths, sizes, mtimes, timestamps, and error tags in the
-  local cache.
+- keeps measurements in memory while displaying them.
 
 ## Invariants
 

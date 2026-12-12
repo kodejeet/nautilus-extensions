@@ -1,5 +1,7 @@
 """Fake Nautilus typelib surface needed to import the extension."""
 
+import weakref
+
 
 class ColumnProvider:
     pass
@@ -41,8 +43,14 @@ class FileInfo:
     def add_string_attribute(self, name, value):
         self.attributes[name] = value
 
-    def invalidate_extension_info(self):
-        pass
+    def get_string_attribute(self, name):
+        return self.attributes.get(name)
+
+    def is_gone(self):
+        return False
+
+    def weak_ref(self):
+        return weakref.ref(self)
 
 
 class _Location:

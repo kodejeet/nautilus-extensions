@@ -72,27 +72,16 @@ class FakeLabel(FakeWidget):
 
 
 class FakeEngine:
-    def __init__(self, result=None):
-        self.result = result
+    def __init__(self):
         self.requests = []
-        self.invalidated = []
-        self.cached = {}
+        self.cancelled = []
 
-    def lookup_sum(self, paths):
-        if not paths:
-            return None
-        total = 0
-        for path in paths:
-            if path not in self.cached:
-                return None
-            total += self.cached[path]
-        return total
-
-    def request(self, paths, callback):
+    def request(self, paths, callback, **_kwargs):
         self.requests.append((tuple(paths), callback))
+        return self.requests[-1]
 
-    def invalidate(self, path):
-        self.invalidated.append(path)
+    def cancel(self, request):
+        self.cancelled.append(request)
 
 
 class FakeWatcher:

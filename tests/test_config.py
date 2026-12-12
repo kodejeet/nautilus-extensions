@@ -68,6 +68,4 @@ def test_load_config_missing_file(tmp_path, fs):
 
 
 def test_xdg_paths_are_used(fs):
-    assert fs.CACHE_DIR.startswith(fs.GLib.get_user_cache_dir())
     assert fs.CONFIG_PATH.startswith(fs.GLib.get_user_config_dir())
-    assert fs.CACHE_DB.endswith("sizes.sqlite3")

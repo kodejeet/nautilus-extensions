@@ -23,11 +23,11 @@ See the size of selected folders without opening a terminal.
 Folder Size adds two features:
 
 - **Floating-bar size.** Select one or more folders and the floating selection
-  bar gains the total apparent size:
+  bar shows the disk space used in grid and list view.
 
   ```text
   “Photos” selected
-  (containing 8 items, 4.7 GB)
+  (containing 8 items, 4.4 GiB)
   ```
 
 - **Folder Size column.** An optional list-view column shows the same value
@@ -42,12 +42,13 @@ floating bar by its GTK CSS class. It does **not** patch, rebuild, replace, or
 - Non-blocking: scanning happens in daemon worker threads; labels and columns
   are updated on the GTK main loop with `GLib.idle_add()`.
 - Multi-selection totals, but only when every selected item is a folder.
-- Apparent sizes (`du -sb --apparent-size -x` semantics) formatted with
-  `GLib.format_size()`.
-- Symlinks are not followed. Unreadable subdirectories are skipped. Remote,
-  GVFS, and pseudo filesystems are not scanned.
-- In-memory + SQLite cache with a five-minute TTL and stale-while-revalidate.
-  Selected folders get a `Gio.FileMonitor` for early invalidation.
+- Both views measure allocated space in bytes with `du -sx -B1` and display
+  binary units. A multi-folder selection uses one scan so hard links are
+  accounted for across the selection.
+- Symlinks are left alone. Scans stay on the starting filesystem and skip
+  remote, GVFS, and pseudo filesystems. Incomplete scans leave the size blank.
+- A new request waits for a completed scan. Overlapping requests can share
+  an in-progress scan. Selected folders are monitored for direct changes.
 - Every callback is exception-guarded. Failures are logged, never raised into
   Nautilus.
 - If the floating bar is missing in a future Nautilus version, the extension
@@ -59,6 +60,7 @@ floating bar by its GTK CSS class. It does **not** patch, rebuild, replace, or
 ## Requirements
 
 - Linux with Nautilus 43 or newer using the 4.x Python API.
+- A coreutils `du` with support for `--files0-from` and `--null`.
 - Python 3.10+ and PyGObject (`python3-gi` on Debian/Ubuntu).
 - The Nautilus Python bindings: `python3-nautilus` (Debian/Ubuntu),
   `nautilus-python` (Fedora), or `python-nautilus` (Arch).
@@ -145,15 +147,10 @@ working in all cases.
 | `NAUTILUS_FOLDERSIZE_NO_PILL` | unset | Disable the floating-bar feature |
 | `NAUTILUS_FOLDERSIZE_DISABLE_PILL` | unset | Alias for the above |
 | `NAUTILUS_FOLDERSIZE_DEBUG` | unset | Also print debug logs to stderr |
-| `NAUTILUS_FOLDERSIZE_TTL` | `300` | Fresh-cache lifetime in seconds (5–86400) |
-| `NAUTILUS_FOLDERSIZE_ERROR_TTL` | `60` | Error-cache lifetime in seconds (5–3600) |
-| `NAUTILUS_FOLDERSIZE_DU_TIMEOUT` | `60` | Scan timeout in seconds (1–900) |
+| `NAUTILUS_FOLDERSIZE_DU_TIMEOUT` | `120` | Scan timeout in seconds (1–900) |
 | `NAUTILUS_FOLDERSIZE_WORKERS` | `2` | Worker threads (1–4) |
 
-Cache and state live in:
-
-- `${XDG_CACHE_HOME:-~/.cache}/nautilus-foldersize/`
-- `${XDG_CONFIG_HOME:-~/.config}/nautilus-foldersize/`
+The configuration lives in `${XDG_CONFIG_HOME:-~/.config}/nautilus-foldersize/`.
 
 ## Logs and diagnostics
 
@@ -227,8 +224,9 @@ automatically. The first command may fail on 24.04; the second covers it.
 
 **Sizes differ from `du -sh`**
 
-`du -sh` reports disk allocation in binary units, while this extension reports
-apparent byte size in decimal units. The values are expected to differ.
+Both report allocated space. Compare exact bytes with `du -sx -B1`. The
+extension stays on one filesystem and formats the result with GLib, which
+may round differently from `du -h`.
 
 More: [`docs/troubleshooting.md`](docs/troubleshooting.md).
 
